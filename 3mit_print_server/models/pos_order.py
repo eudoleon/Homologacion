@@ -219,11 +219,12 @@ class PosOrder(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        for vals in vals_list:
-            if vals.get('amount_total', 0) < 0:
-                vals['ticket_fiscal'] = False
-                vals['serial_fiscal'] = False
-                vals['fecha_fiscal'] = False
+        if 'ticket_fiscal' in self._fields:
+            for vals in vals_list:
+                if vals.get('amount_total', 0) < 0:
+                    vals['ticket_fiscal'] = False
+                    vals['serial_fiscal'] = False
+                    vals['fecha_fiscal'] = False
         return super().create(vals_list)
 
     def isRefund(self):

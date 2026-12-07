@@ -16,9 +16,9 @@ class PosOrder(models.Model):
     @api.constrains("partner_id", "session_id", "state")
     def _check_partner(self):
         for rec in self:
-            # 1. Órdenes en borrador (draft) no requieren cliente obligatorio;
-            # el cajero lo solicitará y asignará al momento de facturar en caja.
-            if rec.state == 'draft':
+            # 1. Órdenes en borrador (draft) o canceladas (cancel, ej. al liberar mesa)
+            # no requieren cliente obligatorio.
+            if rec.state in ('draft', 'cancel'):
                 continue
 
             # 2. Órdenes de quiosco de autoservicio (self-ordering)

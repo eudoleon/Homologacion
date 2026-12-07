@@ -9,28 +9,52 @@ import { NumberPopup } from "@point_of_sale/app/components/popups/number_popup/n
 import { AlertDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { makeAwaitable } from "@point_of_sale/app/utils/make_awaitable_dialog";
 
-async function validateManager(env) {
-    var managerEmployeeIDs = env.pos.config.manager_employee_ids || [];
-    var cashier = env.pos.get_cashier();
+if (NumberPopup.props && !NumberPopup.props.isPassword) {
+    NumberPopup.props.isPassword = { type: Boolean, optional: true };
+}
+
+function resolvePos(posOrEnv) {
+    if (!posOrEnv) {
+        return null;
+    }
+    if (posOrEnv.config) {
+        return posOrEnv;
+    }
+    return posOrEnv.services?.pos || posOrEnv.pos || null;
+}
+
+async function validateManager(env, posArg = null) {
+    const pos = resolvePos(posArg) || resolvePos(env);
+    if (!pos || !pos.config) {
+        return true;
+    }
+    const rawManagers = pos.config.manager_employee_ids || [];
+    const managerEmployeeIDs = rawManagers.map((m) => (typeof m === "object" ? m.id : m));
+    const cashier = pos.getCashier ? pos.getCashier() : pos.get_cashier?.();
     if (cashier && managerEmployeeIDs.includes(cashier.id)) {
         return true;
     }
 
-    const password = await makeAwaitable(env.services.dialog, NumberPopup, {
+    const dialogService = env?.services?.dialog || pos.env?.services?.dialog;
+    const password = await makeAwaitable(dialogService, NumberPopup, {
         title: _t("Manager Validation"),
         isPassword: true,
     });
 
     if (password) {
-        var employees = env.pos.employees;
-        for (var i = 0; i < employees.length; i++) {
-            if (managerEmployeeIDs.includes(employees[i].id) && !!employees[i].pin && window.Sha1.hash(password) === employees[i].pin) {
-                return true;
-            } else if (managerEmployeeIDs.includes(employees[i].id) && !!employees[i].barcode && window.Sha1.hash(password) === employees[i].barcode) {
+        const employees = pos.models?.["hr.employee"]?.getAll() || pos.employees || [];
+        const hashed = window.Sha1 ? window.Sha1.hash(password) : password;
+        for (const emp of employees) {
+            if (!managerEmployeeIDs.includes(emp.id)) {
+                continue;
+            }
+            const pin = emp._pin || emp.pin;
+            const barcode = emp._barcode || emp.barcode;
+            if ((pin && (hashed === pin || password === pin)) || (barcode && (hashed === barcode || password === barcode))) {
                 return true;
             }
         }
-        env.services.dialog.add(AlertDialog, {
+        dialogService?.add(AlertDialog, {
             title: _t("Access Denied"),
             body: _t("Incorrect manager PIN!"),
         });
@@ -40,8 +64,8 @@ async function validateManager(env) {
 
 patch(PosStore.prototype, {
     async closePos() {
-        if (this.config.module_pos_hr && this.config.iface_employee_validate_close) {
-            if (await validateManager(this.env)) {
+        if (this.config?.module_pos_hr && this.config?.iface_employee_validate_close) {
+            if (await validateManager(this.env, this)) {
                 return super.closePos(...arguments);
             }
             return;
@@ -49,8 +73,8 @@ patch(PosStore.prototype, {
         return super.closePos(...arguments);
     },
     async pay() {
-        if (this.config.module_pos_hr && this.config.iface_employee_validate_payment) {
-            if (await validateManager(this.env)) {
+        if (this.config?.module_pos_hr && this.config?.iface_employee_validate_payment) {
+            if (await validateManager(this.env, this)) {
                 return super.pay(...arguments);
             }
             return;
@@ -81,7 +105,7 @@ patch(ProductScreen.prototype, {
                 }
 
                 if (needsValidation) {
-                    if (await validateManager(this.env)) {
+                    if (await validateManager(this.env, this.pos)) {
                         return super.updateSelectedOrderline(...arguments);
                     }
                     // Reset buffer if validation failed
@@ -97,7 +121,7 @@ patch(ProductScreen.prototype, {
 patch(TicketScreen.prototype, {
     async _onDeleteOrder({ detail: order }) {
         if (this.pos.config.module_pos_hr && this.pos.config.iface_employee_validate_delete_order) {
-            if (await validateManager(this.env)) {
+            if (await validateManager(this.env, this.pos)) {
                 return super._onDeleteOrder(...arguments);
             }
             return;
